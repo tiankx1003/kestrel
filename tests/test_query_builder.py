@@ -8,7 +8,7 @@ from pydantic import ValidationError as PydanticValidationError
 from app.config import Settings
 from app.errors import ValidationError
 from app.models.search import SearchRequest
-from app.services.query_builder import build_search_body
+from app.services.query_builder import build_search_body, normalize_query
 
 DEFAULT_INDEX = "demo"
 
@@ -275,3 +275,163 @@ def test_semantic_text_field_requires_query():
 def test_semantic_unknown_field_is_rejected():
     with pytest.raises(ValidationError, match="不支持字段"):
         build({"query": {"semantic": {"field": "e", "vector": [0.1, 0.2], "top_k": 10}}})
+
+
+# -- branch coverage for validation paths -----------------------------------
+
+
+def normalize(payload, settings=None):
+    return normalize_query(payload, settings or make_settings())
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        ({"bool": []}, "bool 的值必须是对象"),
+        ({"bool": {"unknown": 1}}, "bool 不支持子句"),
+        ({"bool": {"boost": "high"}}, "bool.boost 必须是数字"),
+        ({"bool": {"minimum_should_match": True}}, "minimum_should_match 必须是整数"),
+        ({"nested": {"path": "p"}}, "nested 必须包含 path 与 query"),
+        ({"nested": {"path": "p", "query": {"match_all": {}}, "bogus": 1}}, "nested 不支持字段"),
+        ({"match_all": []}, "match_all 的值必须是对象"),
+        ({"exists": {}}, "exists 必须包含 field"),
+        ({"knn": {"a": {"vector": [1]}}}, "knn.vector 必须是长度不小于 2"),
+        ({"knn": {"a": {"vector": [1, "x"]}}}, "knn.vector 只能包含数字"),
+        ({"knn": {"a": {"vector": [1, 2], "k": 0}}}, "knn.k 必须是"),
+        ({"knn": {"a": {"vector": [1, 2]}, "b": {}}}, "knn 必须是"),
+        ({"knn": {"": {"vector": [1, 2]}}}, "knn 字段名非法"),
+        ({"knn": {"a": []}}, "knn 字段值必须包含 vector"),
+        ({"multi_match": {"query": "x"}}, "multi_match 必须包含 fields 与 query"),
+        ({"multi_match": {"query": "x", "fields": []}}, "multi_match.fields 必须是非空数组"),
+        ({"constant_score": {}}, "constant_score 必须包含 filter"),
+        ({"term": {}}, "term 不能为空对象"),
+    ],
+)
+def test_invalid_query_nodes(payload, message):
+    with pytest.raises(ValidationError) as excinfo:
+        normalize(payload)
+    assert message in str(excinfo.value)
+
+
+def test_query_must_be_non_empty_object():
+    with pytest.raises(ValidationError, match="非空对象"):
+        normalize([])
+    with pytest.raises(ValidationError, match="非空对象"):
+        normalize({})
+
+
+def test_minimum_should_match_accepts_percentage():
+    body = build(
+        {"query": {"bool": {"should": [{"term": {"a": 1}}], "minimum_should_match": "50%"}}}
+    )
+    assert body["query"]["bool"]["minimum_should_match"] == "50%"
+
+
+def test_nested_passes_through_extra_options():
+    body = build(
+        {
+            "query": {
+                "nested": {
+                    "path": "p",
+                    "query": {"term": {"p.a": 1}},
+                    "score_mode": "avg",
+                    "ignore_unmapped": True,
+                    "boost": 2,
+                }
+            }
+        }
+    )
+    nested = body["query"]["nested"]
+    assert nested["score_mode"] == "avg"
+    assert nested["ignore_unmapped"] is True
+    assert nested["boost"] == 2
+
+
+def test_sort_accepts_string_and_single_key_objects():
+    body = build({"sort": ["a", {"b": "desc"}]})
+    assert body["sort"] == ["a", {"b": "desc"}]
+
+
+def test_sort_rejects_multi_key_objects():
+    with pytest.raises(ValidationError, match="sort 的元素"):
+        build({"sort": [{"a": 1, "b": 2}]})
+
+
+def test_misc_options_are_passed_through():
+    body = build(
+        {
+            "aggs": {"by_x": {"terms": {"field": "x"}}},
+            "highlight": {"fields": {"title": {}}},
+            "min_score": 0.5,
+            "search_after": [10],
+            "timeout": "5s",
+            "explain": True,
+            "track_total_hits": False,
+        }
+    )
+    assert body["aggs"] == {"by_x": {"terms": {"field": "x"}}}
+    assert body["highlight"] == {"fields": {"title": {}}}
+    assert body["min_score"] == 0.5
+    assert body["search_after"] == [10]
+    assert body["timeout"] == "5s"
+    assert body["explain"] is True
+    assert body["track_total_hits"] is False
+
+
+def test_aggs_depth_is_limited():
+    deep = {"a": {"b": {"c": {"d": {"e": {"f": {}}}}}}}
+    with pytest.raises(ValidationError, match="aggs 嵌套深度"):
+        build({"aggs": deep})
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        ({"semantic": []}, "semantic 的值必须是对象"),
+        ({"semantic": {"field": "9bad", "vector": [1, 2]}}, "semantic.field"),
+        ({"semantic": {"field": "v", "vector": [1]}}, "semantic.vector"),
+        ({"semantic": {"field": "v", "vector": [1, "a"]}}, "semantic.vector 只能包含数字"),
+        ({"semantic": {"field": "v", "vector": [1, 2], "boost": 0}}, "semantic.boost"),
+        ({"semantic": {"field": "v", "vector": [1, 2], "dense_weight": 1.5}}, "dense_weight"),
+        ({"semantic": {"field": "v", "vector": [1, 2], "text_field": "t"}}, "必须同时提供"),
+        (
+            {"semantic": {"field": "v", "vector": [1, 2], "text_field": "t", "text_query": ""}},
+            "text_query",
+        ),
+        (
+            {
+                "semantic": {
+                    "field": "v",
+                    "vector": [1, 2],
+                    "text_field": "t",
+                    "text_query": "q",
+                    "text_operator": "xor",
+                }
+            },
+            "text_operator",
+        ),
+    ],
+)
+def test_invalid_semantic_nodes(payload, message):
+    with pytest.raises(ValidationError) as excinfo:
+        normalize(payload)
+    assert message in str(excinfo.value)
+
+
+def test_semantic_boost_is_clamped_above_zero():
+    body = build(
+        {
+            "query": {
+                "semantic": {
+                    "field": "v",
+                    "vector": [1, 2],
+                    "dense_weight": 1e-9,
+                    "text_field": "t",
+                    "text_query": "q",
+                }
+            }
+        }
+    )
+    should = body["query"]["bool"]["should"]
+    assert should[0]["knn"]["v"]["boost"] == pytest.approx(0.000001)
+    assert should[1]["match"]["t"]["boost"] == pytest.approx(1.0)
