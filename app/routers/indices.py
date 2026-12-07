@@ -21,6 +21,13 @@ def _settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
+def _remember_took(request: Request, data: dict) -> dict:
+    took = data.get("took")
+    if took is not None:
+        request.state.took = took
+    return data
+
+
 @router.put("/indices/{index}")
 async def create_index_route(index: str, body: CreateIndexRequest, request: Request) -> dict:
     """Create an index from a flat field list."""
@@ -65,7 +72,7 @@ async def search(index: str, body: SearchRequest, request: Request) -> dict:
         client=get_os_client(request),
         settings=_settings(request),
     )
-    return ok(data)
+    return ok(_remember_took(request, data))
 
 
 @router.post("/indices/{index}/_bulk")
@@ -77,7 +84,7 @@ async def bulk_write_route(index: str, body: BulkWriteRequest, request: Request)
         client=get_os_client(request),
         settings=_settings(request),
     )
-    return ok(data)
+    return ok(_remember_took(request, data))
 
 
 @router.post("/indices/{index}/_delete_by_query")
@@ -89,7 +96,7 @@ async def delete_by_query_route(index: str, body: DeleteByQueryRequest, request:
         client=get_os_client(request),
         settings=_settings(request),
     )
-    return ok(data)
+    return ok(_remember_took(request, data))
 
 
 @router.post("/indices/{index}/_delete")
