@@ -18,6 +18,7 @@ from app.config import Settings, get_settings
 from app.envelope import KestrelJSONResponse, fail
 from app.errors import KestrelError
 from app.logging import bind_log_id, configure_logging, log_event, new_log_id
+from app.routers.indices import router as indices_router
 
 access_logger = logging.getLogger("kestrel.access")
 error_logger = logging.getLogger("kestrel.error")
@@ -150,6 +151,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=503,
             content={"status": "degraded", "cluster_status": cluster_status},
         )
+
+    application.include_router(indices_router)
 
     log_event(
         logging.getLogger("kestrel"),
