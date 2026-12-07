@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import __version__
 from app.auth import auth_header_ctx
+from app.clients.opensearch import client_lifespan, get_os_client
 from app.config import Settings, get_settings
 from app.envelope import KestrelJSONResponse, fail
 from app.errors import KestrelError
@@ -117,6 +118,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="Kestrel",
         version=__version__,
         default_response_class=KestrelJSONResponse,
+        lifespan=client_lifespan,
     )
     application.state.settings = settings
     register_exception_handlers(application)
@@ -126,6 +128,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def healthz() -> dict[str, str]:
         """Liveness probe: process is up, never touches upstream."""
         return {"status": "ok"}
+
+    @application.get("/readyz")
+    async def readyz(request: Request) -> Response:
+        """Readiness probe: upstream cluster is reachable and usable."""
+        try:
+            health = await get_os_client(request).cluster_health()
+        except KestrelError:
+            return Response(
+                content='{"status":"degraded"}',
+                status_code=503,
+                media_type="application/json",
+            )
+        cluster_status = str(health.get("status", "unknown"))
+        if cluster_status in {"green", "yellow"}:
+            return KestrelJSONResponse(
+                status_code=200,
+                content={"status": "ok", "cluster_status": cluster_status},
+            )
+        return KestrelJSONResponse(
+            status_code=503,
+            content={"status": "degraded", "cluster_status": cluster_status},
+        )
 
     log_event(
         logging.getLogger("kestrel"),
