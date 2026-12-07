@@ -5,6 +5,7 @@
 __pycache__/
 *.pyc
 .venv/
+.uv-cache/
 
 # 测试与工具产物
 .pytest_cache/
@@ -18,3 +19,4 @@ docs
 tasks
 tests
 *.md
+!README.md

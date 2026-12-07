@@ -1,13 +1,13 @@
 services:
   opensearch:
-    image: opensearchproject/opensearch:latest
-    container_name: opensearch-local
+    image: ${OPENSEARCH_IMAGE:-opensearchproject/opensearch:2.19.1}
+    container_name: kestrel-opensearch
     environment:
       - discovery.type=single-node
       - DISABLE_SECURITY_PLUGIN=true
       - DISABLE_INSTALL_DEMO_CONFIG=true
       - bootstrap.memory_lock=true
-      - "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"
+      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
     ulimits:
       memlock:
         soft: -1
@@ -16,36 +16,60 @@ services:
         soft: 65536
         hard: 65536
     ports:
-      - "9200:9200"
-      - "9600:9600"
+      - "${OPENSEARCH_PORT:-9200}:9200"
     volumes:
       - opensearch-data:/usr/share/opensearch/data
-    networks:
-      - opensearch-net
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 12
-      start_period: 30s
+      start_period: 40s
+    restart: unless-stopped
 
-  opensearch-dashboards:
-    image: opensearchproject/opensearch-dashboards:latest
-    container_name: opensearch-dashboards
+  kestrel:
+    build:
+      context: .
+    container_name: kestrel
     ports:
-      - "5601:5601"
+      - "${KESTREL_PORT:-8080}:8080"
     environment:
-      - 'OPENSEARCH_HOSTS=["http://opensearch-local:9200"]'
-      - DISABLE_SECURITY_DASHBOARDS_PLUGIN=true
+      OPENSEARCH_URL: http://opensearch:9200
+      AUTH_REQUIRED: "true"
+      AUTH_TOKENS: "${AUTH_TOKENS:-dev-token}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+      LOG_BODIES: "${LOG_BODIES:-false}"
+      MAX_PAGE_SIZE: "${MAX_PAGE_SIZE:-1000}"
+      MAX_RESULT_WINDOW: "${MAX_RESULT_WINDOW:-10000}"
     depends_on:
       opensearch:
         condition: service_healthy
-    networks:
-      - opensearch-net
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')",
+        ]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  opensearch-dashboards:
+    image: ${OPENSEARCH_DASHBOARDS_IMAGE:-opensearchproject/opensearch-dashboards:2.19.1}
+    container_name: kestrel-dashboards
+    profiles: ["debug"]
+    environment:
+      - 'OPENSEARCH_HOSTS=["http://opensearch:9200"]'
+      - DISABLE_SECURITY_DASHBOARDS_PLUGIN=true
+    ports:
+      - "${DASHBOARDS_PORT:-5601}:5601"
+    depends_on:
+      opensearch:
+        condition: service_healthy
 
 volumes:
   opensearch-data:
-
-networks:
-  opensearch-net:
-    driver: bridge
