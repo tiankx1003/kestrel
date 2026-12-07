@@ -1,0 +1,20 @@
+# 应用
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# 测试与工具产物
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 非运行必需内容
+.git
+docs
+tasks
+tests
+*.md
