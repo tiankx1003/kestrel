@@ -28,8 +28,7 @@ tests/test_query_builder.py
 ### 构建器主流程
 
 ```python
-def build_search_body(index: str, req: SearchRequest, settings) -> BuildResult:
-    ...
+def build_search_body(index: str, req: SearchRequest, settings) -> BuildResult: ...
 ```
 
 `BuildResult` 包含：
