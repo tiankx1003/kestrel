@@ -8,7 +8,9 @@ from app.auth import require_auth
 from app.clients.opensearch import get_os_client
 from app.config import Settings
 from app.envelope import ok
+from app.models.index import AddFieldsRequest, CreateIndexRequest, DeleteFieldsRequest
 from app.models.search import SearchRequest
+from app.services import index_service
 from app.services.search_service import search_documents
 
 router = APIRouter(prefix="/kestrel", tags=["indices"], dependencies=[Depends(require_auth)])
@@ -16,6 +18,41 @@ router = APIRouter(prefix="/kestrel", tags=["indices"], dependencies=[Depends(re
 
 def _settings(request: Request) -> Settings:
     return request.app.state.settings
+
+
+@router.put("/indices/{index}")
+async def create_index_route(index: str, body: CreateIndexRequest, request: Request) -> dict:
+    """Create an index from a flat field list."""
+    data = await index_service.create_index(index, body, client=get_os_client(request))
+    return ok(data)
+
+
+@router.get("/indices/{index}")
+async def get_index_route(index: str, request: Request) -> dict:
+    """Describe an index: field types, vector fields, settings and raw mapping."""
+    data = await index_service.get_index_details(index, client=get_os_client(request))
+    return ok(data)
+
+
+@router.post("/indices/{index}/_mapping")
+async def add_fields_route(index: str, body: AddFieldsRequest, request: Request) -> dict:
+    """Append fields to an existing index."""
+    data = await index_service.add_fields(index, body, client=get_os_client(request))
+    return ok(data)
+
+
+@router.delete("/indices/{index}/_mapping")
+async def delete_fields_route(index: str, body: DeleteFieldsRequest, request: Request) -> dict:
+    """Always 501: OpenSearch cannot remove fields from a mapping."""
+    data = await index_service.delete_fields(index, body, client=get_os_client(request))
+    return ok(data)
+
+
+@router.delete("/indices/{index}")
+async def delete_index_route(index: str, request: Request) -> dict:
+    """Delete an index and all of its documents."""
+    data = await index_service.delete_index(index, client=get_os_client(request))
+    return ok(data)
 
 
 @router.post("/indices/{index}/_search")
